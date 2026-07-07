@@ -1,0 +1,971 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CastScreen — The missing Cast button for Windows</title>
+<meta name="description" content="Cast any window or your entire Windows desktop to a Chromecast. Free, open source, and local-only — no account, no cloud, no watermark.">
+<link rel="canonical" href="https://castscreen.app/">
+<link rel="icon" href='data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 26 26"><rect width="26" height="26" rx="6" fill="%230F1520"/><rect x="4" y="6.5" width="18" height="11.5" rx="2.5" fill="none" stroke="%2357C7F2" stroke-width="2"/><path d="M6.5 16a5 5 0 0 1 5 5" fill="none" stroke="%23FFC474" stroke-width="2" stroke-linecap="round"/><circle cx="7" cy="20.5" r="1.6" fill="%23FFC474"/></svg>'>
+<meta name="theme-color" content="#0F1520">
+
+<!-- Open Graph / Twitter -->
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://castscreen.app/">
+<meta property="og:title" content="CastScreen — The missing Cast button for Windows">
+<meta property="og:description" content="Stream any window or your whole desktop to the Chromecast you already own. Free, open source, local-only.">
+<meta property="og:image" content="https://castscreen.app/og.png">
+<meta name="twitter:card" content="summary_large_image">
+
+<!-- Fonts: 3 roles, minimal weights, swap to avoid FOIT -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700&family=Instrument+Sans:wght@400;500;600&family=Spline+Sans+Mono:wght@400;500&display=swap" rel="stylesheet">
+
+<!-- Structured data: the app -->
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "CastScreen",
+  "operatingSystem": "Windows 10, Windows 11",
+  "applicationCategory": "UtilitiesApplication",
+  "description": "Cast any window or your entire Windows desktop to a Chromecast over your local network. Free and open source.",
+  "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+  "softwareRequirements": "Python 3.9+, FFmpeg",
+  "license": "https://opensource.org/license/mit"
+}
+</script>
+
+<!-- Structured data: FAQ -->
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+    {
+      "@type": "Question",
+      "name": "Is CastScreen really free?",
+      "acceptedAnswer": { "@type": "Answer", "text": "Yes. MIT licensed, no tiers, no trial, no watermark. It is a single Python script you can read, modify, and share." }
+    },
+    {
+      "@type": "Question",
+      "name": "Does my screen go to the cloud?",
+      "acceptedAnswer": { "@type": "Answer", "text": "No. Your PC encodes the video and your Chromecast pulls it directly over your local network. Nothing touches a server." }
+    },
+    {
+      "@type": "Question",
+      "name": "Why does Windows Firewall ask for permission?",
+      "acceptedAnswer": { "@type": "Answer", "text": "The Chromecast connects to your PC to fetch the stream. Allow Python on private networks and casting works; the stream still never leaves your Wi-Fi." }
+    },
+    {
+      "@type": "Question",
+      "name": "Why is there a few seconds of delay?",
+      "acceptedAnswer": { "@type": "Answer", "text": "Chromecast buffers live streams for smooth playback. Movies, slides, and photos feel live; fast-paced gaming will not." }
+    }
+  ]
+}
+</script>
+
+<style>
+/* ============================================================
+   1. DESIGN TOKENS — "Night Signal"
+   A dark room lit by two temperatures: cool network signal
+   (cyan) and the warm light a TV throws on the wall (amber).
+   ============================================================ */
+:root{
+  /* color */
+  --bg:        #0F1520;   /* night canvas (blue-tinted, not flat black) */
+  --bg-alt:    #121A29;   /* alternating sections */
+  --panel:     #161F31;   /* cards, code blocks */
+  --panel-2:   #1B2539;   /* hover / nested surfaces */
+  --line:      #273349;   /* hairline borders */
+  --line-2:    #3A4A6B;   /* border hover */
+  --ink:       #EAF0F9;   /* primary text */
+  --dim:       #9CA9C2;   /* secondary text (7:1 on --bg) */
+  --faint:     #8494AF;   /* metadata (>=5:1 on both backgrounds) */
+  --signal:    #57C7F2;   /* cool: network, links, actions */
+  --signal-hi: #8AD9FF;
+  --on-signal: #08131D;   /* text on signal buttons (9.5:1) */
+  --glow:      #FFC474;   /* warm: content light on the TV */
+  --glow-deep: #F0913D;
+  --live:      #5CE0A1;   /* status dot only */
+
+  /* type */
+  --f-display: "Bricolage Grotesque","Instrument Sans",system-ui,sans-serif;
+  --f-body:    "Instrument Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --f-mono:    "Spline Sans Mono",ui-monospace,"Cascadia Mono",Consolas,monospace;
+
+  /* rhythm */
+  --container: 1100px;
+  --gutter:    clamp(20px, 5vw, 40px);
+  --section:   clamp(76px, 11vw, 140px);
+  --r-card:    16px;
+  --r-chip:    999px;
+  --speed:     .22s;
+}
+
+/* ============================================================
+   2. BASE
+   ============================================================ */
+*,*::before,*::after{ box-sizing:border-box; }
+html{ scroll-behavior:smooth; }
+html:focus-within{ scroll-behavior:smooth; }
+body{
+  margin:0;
+  font-family:var(--f-body);
+  font-size:17px; line-height:1.65;
+  color:var(--ink); background:var(--bg);
+  -webkit-font-smoothing:antialiased;
+}
+h1,h2,h3{ font-family:var(--f-display); line-height:1.12; margin:0 0 .5em;
+  letter-spacing:-0.015em; text-wrap:balance; }
+p{ margin:0 0 1em; }
+a{ color:var(--signal); text-decoration:none; }
+a:hover{ color:var(--signal-hi); }
+code{ font-family:var(--f-mono); }
+button{ font:inherit; cursor:pointer; }
+:focus-visible{ outline:2px solid var(--signal); outline-offset:3px; border-radius:4px; }
+::selection{ background:var(--signal); color:var(--on-signal); }
+
+.container{ max-width:var(--container); margin-inline:auto; padding-inline:var(--gutter); }
+.section{ padding-block:var(--section); }
+.section--alt{ background:var(--bg-alt); border-block:1px solid var(--line); }
+
+.visually-hidden{
+  position:absolute; width:1px; height:1px; margin:-1px; padding:0;
+  overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; border:0;
+}
+.skip{
+  position:absolute; left:16px; top:-48px; z-index:100;
+  background:var(--signal); color:var(--on-signal);
+  padding:10px 16px; border-radius:8px; font-weight:600;
+  transition:top var(--speed) ease;
+}
+.skip:focus{ top:12px; color:var(--on-signal); }
+
+/* eyebrow: mono section label with a signal dot */
+.eyebrow{
+  font-family:var(--f-mono); font-size:12px; font-weight:500;
+  letter-spacing:.16em; text-transform:uppercase; color:var(--signal);
+  display:inline-flex; align-items:center; gap:10px; margin-bottom:18px;
+}
+.eyebrow::before{
+  content:""; width:6px; height:6px; border-radius:50%;
+  background:var(--signal); box-shadow:0 0 10px var(--signal);
+}
+.h2{ font-size:clamp(28px, 4.5vw, 44px); font-weight:700; }
+.lede{ color:var(--dim); font-size:clamp(17px, 1.6vw, 19px); max-width:56ch; }
+
+/* ============================================================
+   3. COMPONENTS
+   ============================================================ */
+.btn{
+  display:inline-flex; align-items:center; gap:9px;
+  padding:13px 22px; border-radius:12px; border:1px solid transparent;
+  font-weight:600; font-size:16px; line-height:1;
+  transition:transform var(--speed) ease, background var(--speed) ease,
+             border-color var(--speed) ease, color var(--speed) ease;
+}
+.btn--primary{ background:var(--signal); color:var(--on-signal); }
+.btn--primary:hover{ background:var(--signal-hi); color:var(--on-signal); transform:translateY(-1px); }
+.btn--ghost{ border-color:var(--line-2); color:var(--ink); }
+.btn--ghost:hover{ border-color:var(--signal); color:var(--ink); }
+.btn--sm{ padding:9px 16px; font-size:14px; border-radius:10px; }
+
+.chip{
+  display:inline-flex; align-items:center; gap:8px;
+  font-family:var(--f-mono); font-size:12.5px; color:var(--dim);
+  border:1px solid var(--line); border-radius:var(--r-chip);
+  padding:6px 12px; background:rgba(22,31,49,.6);
+}
+
+/* copyable command row */
+.cmd{
+  display:flex; align-items:center; gap:12px;
+  background:var(--panel); border:1px solid var(--line);
+  border-radius:12px; padding:13px 14px 13px 18px;
+}
+.cmd code{ flex:1; font-size:14.5px; color:var(--ink); overflow-x:auto; white-space:nowrap;
+  scrollbar-width:none; }
+.cmd code::before{ content:"$ "; color:var(--faint); user-select:none; }
+.copy{
+  flex:none; font-family:var(--f-mono); font-size:12.5px; font-weight:500;
+  color:var(--dim); background:var(--panel-2); border:1px solid var(--line);
+  border-radius:8px; padding:7px 12px;
+  transition:color var(--speed), border-color var(--speed);
+}
+.copy:hover{ color:var(--ink); border-color:var(--line-2); }
+.copy.is-done{ color:var(--live); border-color:var(--live); }
+
+/* ============================================================
+   4. HEADER
+   ============================================================ */
+.site-head{
+  position:sticky; top:0; z-index:50;
+  background:rgba(15,21,32,.72);
+  background:color-mix(in srgb, var(--bg) 72%, transparent);
+  -webkit-backdrop-filter:blur(14px); backdrop-filter:blur(14px);
+  border-bottom:1px solid transparent;
+  transition:border-color var(--speed) ease;
+}
+@supports not (backdrop-filter:blur(1px)){ .site-head{ background:var(--bg); } }
+.site-head.is-scrolled{ border-bottom-color:var(--line); }
+.head-in{
+  display:flex; align-items:center; gap:8px 22px; flex-wrap:wrap;
+  padding-block:14px;
+}
+.brand{
+  display:inline-flex; align-items:center; gap:10px;
+  font-family:var(--f-display); font-weight:700; font-size:18px;
+  color:var(--ink); letter-spacing:-.01em; margin-right:auto;
+}
+.brand:hover{ color:var(--ink); }
+.brand svg{ display:block; }
+.nav-links{
+  display:flex; gap:4px; overflow-x:auto; scrollbar-width:none;
+  order:3; width:100%; margin-inline:-6px;
+}
+.nav-links::-webkit-scrollbar{ display:none; }
+.nav-links a{
+  color:var(--dim); font-size:14.5px; font-weight:500;
+  padding:7px 12px; border-radius:8px; white-space:nowrap;
+}
+.nav-links a:hover{ color:var(--ink); background:var(--panel); }
+@media (min-width:760px){
+  .nav-links{ order:0; width:auto; margin:0; }
+}
+
+/* ============================================================
+   5. HERO + SIGNATURE CAST SCENE
+   ============================================================ */
+.hero{ position:relative; overflow:hidden; padding-block:clamp(64px,9vw,120px) clamp(56px,8vw,104px); }
+.hero::before{ /* faint cool ambience, top-left */
+  content:""; position:absolute; inset:-40% -20% auto -20%; height:80%;
+  background:radial-gradient(42% 60% at 28% 30%, rgba(87,199,242,.10), transparent 70%);
+  pointer-events:none;
+}
+.hero-grid{
+  position:relative; display:grid; gap:clamp(40px,6vw,72px);
+  align-items:center;
+}
+@media (min-width:920px){
+  .hero-grid{ grid-template-columns:1.05fr 1fr; }
+}
+.hero h1{
+  font-size:clamp(38px, 6vw, 62px); font-weight:700; max-width:14ch;
+}
+.hero h1 em{ font-style:normal; color:var(--signal); }
+.hero .lede{ margin-bottom:28px; }
+.hero-ctas{ display:flex; flex-wrap:wrap; gap:12px; margin-bottom:22px; }
+.hero-meta{
+  font-family:var(--f-mono); font-size:12.5px; color:var(--faint);
+  letter-spacing:.02em;
+}
+.hero-chips{ display:flex; flex-wrap:wrap; gap:8px; margin-bottom:26px; }
+
+/* --- the scene: PC window → packet beam → TV ------------------ */
+/* everything sized in em so the whole diagram scales fluidly */
+.scene{
+  --w-pc:13em; --w-tv:19em;
+  font-size:clamp(7.5px, 1.5vw, 13px);
+  display:flex; align-items:center; justify-content:center;
+  min-height:22em; user-select:none;
+}
+.scene *{ box-sizing:border-box; }
+
+.scene-node{ display:flex; flex-direction:column; align-items:center; gap:1.1em; }
+
+/* mini app window on the PC side */
+.pcwin{
+  width:var(--w-pc);
+  background:var(--panel); border:1px solid var(--line-2);
+  border-radius:.8em; overflow:hidden;
+  box-shadow:0 1.2em 3em rgba(0,0,0,.45);
+}
+.pcwin-bar{
+  display:flex; align-items:center; gap:.45em;
+  padding:.6em .8em; border-bottom:1px solid var(--line);
+  background:var(--panel-2);
+}
+.pcwin-bar i{ width:.6em; height:.6em; border-radius:50%; background:var(--line-2); }
+.pcwin-bar span{
+  font-family:var(--f-mono); font-size:max(9px, .85em); color:var(--faint);
+  margin-left:.3em; letter-spacing:.02em;
+}
+.pcwin-body{ padding:.9em; display:grid; gap:.7em; }
+.media{
+  aspect-ratio:16/9; border-radius:.5em; position:relative;
+  background:
+    radial-gradient(120% 140% at 20% 0%, rgba(255,255,255,.28), transparent 45%),
+    linear-gradient(135deg, var(--glow) 0%, var(--glow-deep) 100%);
+}
+.media::after{ /* play triangle */
+  content:""; position:absolute; inset:0; margin:auto;
+  width:0; height:0; border-style:solid;
+  border-width:.85em 0 .85em 1.5em;
+  border-color:transparent transparent transparent rgba(15,21,32,.82);
+}
+.uiline{ height:.55em; border-radius:.3em; background:var(--line); }
+.uiline--short{ width:62%; }
+
+/* beam of traveling window-packets */
+.beam{
+  position:relative; flex:1 1 6em; min-width:5.5em; max-width:12em;
+  height:5em; align-self:center; margin-top:-2.4em;
+}
+.beam-line{
+  position:absolute; left:0; right:0; top:50%; height:2px;
+  background:repeating-linear-gradient(90deg,
+    var(--signal) 0 9px, transparent 9px 17px);
+  opacity:.75;
+  animation:dashflow 1.1s linear infinite;
+}
+@keyframes dashflow{ to{ background-position:17px 0; } }
+.lane{ position:absolute; inset:0; animation:travel 2.7s linear infinite; opacity:0; }
+.lane:nth-child(2){ animation-delay:0s; }
+.lane:nth-child(3){ animation-delay:.9s; }
+.lane:nth-child(4){ animation-delay:1.8s; }
+.packet{
+  position:absolute; left:-.4em; top:50%;
+  width:.85em; height:.65em; border-radius:.18em;
+  background:linear-gradient(135deg, var(--glow), var(--glow-deep));
+  box-shadow:0 0 .9em rgba(255,196,116,.75);
+  animation:bob 1.35s ease-in-out infinite alternate;
+}
+@keyframes travel{
+  0%   { transform:translateX(0);    opacity:0; }
+  10%  { opacity:1; }
+  88%  { opacity:1; }
+  100% { transform:translateX(100%); opacity:0; }
+}
+@keyframes bob{
+  from{ transform:translateY(-.75em); }
+  to  { transform:translateY(.15em); }
+}
+
+/* the TV */
+.tv{ width:var(--w-tv); position:relative; isolation:isolate; }
+.tv-frame{
+  background:#0A0E16; border:1px solid var(--line-2);
+  border-radius:.9em; padding:.55em;
+  box-shadow:0 1.4em 3.4em rgba(0,0,0,.5);
+}
+.tv-screen{
+  position:relative; aspect-ratio:16/9; border-radius:.45em; overflow:hidden;
+  background:
+    radial-gradient(120% 140% at 20% 0%, rgba(255,255,255,.28), transparent 45%),
+    linear-gradient(135deg, var(--glow) 0%, var(--glow-deep) 100%);
+  animation:tv-on .9s cubic-bezier(.2,.9,.3,1) .5s both;
+  transform-origin:center;
+}
+.tv-screen::after{ /* mirrored play triangle */
+  content:""; position:absolute; inset:0; margin:auto;
+  width:0; height:0; border-style:solid;
+  border-width:1.25em 0 1.25em 2.2em;
+  border-color:transparent transparent transparent rgba(15,21,32,.82);
+}
+@keyframes tv-on{
+  0%  { transform:scaleY(.03); filter:brightness(3); }
+  55% { transform:scaleY(1.02); filter:brightness(1.6); }
+  100%{ transform:scaleY(1);   filter:brightness(1); }
+}
+.tv-glow{ /* warm light the TV throws into the room */
+  position:absolute; inset:-30% -18%; z-index:-1;
+  background:radial-gradient(50% 55% at 50% 45%, rgba(255,196,116,.20), transparent 70%);
+  animation:glow-in 1.2s ease 1s both;
+}
+@keyframes glow-in{ from{ opacity:0; } to{ opacity:1; } }
+.tv-stand{
+  width:34%; height:.5em; margin:.7em auto 0;
+  background:var(--line); border-radius:.3em;
+}
+.tv-stand::before{
+  content:""; display:block; width:16%; height:.55em; margin:-0.55em auto 0;
+  background:var(--line);
+}
+.node-tag{
+  font-family:var(--f-mono); font-size:max(10px, .95em); color:var(--faint);
+  display:inline-flex; align-items:center; gap:.55em;
+}
+.node-tag--live{ color:var(--dim); }
+.node-tag--live::before{
+  content:""; width:.55em; height:.55em; border-radius:50%;
+  background:var(--live); box-shadow:0 0 .7em var(--live);
+}
+
+/* spec strip under the hero */
+.spec-strip{
+  border-block:1px solid var(--line);
+  background:var(--bg-alt);
+}
+.spec-strip .container{
+  display:flex; flex-wrap:wrap; gap:10px 34px; justify-content:center;
+  padding-block:18px;
+}
+.spec-strip span{
+  font-family:var(--f-mono); font-size:12.5px; letter-spacing:.04em;
+  color:var(--faint); display:inline-flex; align-items:center; gap:9px;
+}
+.spec-strip span::before{ content:"✓"; color:var(--signal); font-weight:700; }
+
+/* ============================================================
+   6. HOW IT WORKS
+   ============================================================ */
+.steps{
+  display:grid; gap:34px; margin-top:52px;
+  counter-reset:step;
+}
+@media (min-width:820px){
+  .steps{ grid-template-columns:repeat(3,1fr); gap:40px; }
+  .step{ position:relative; }
+  .step:not(:last-child)::after{ /* connecting signal line */
+    content:""; position:absolute; top:23px; left:calc(100% + 6px);
+    width:28px; height:2px;
+    background:repeating-linear-gradient(90deg, var(--line-2) 0 7px, transparent 7px 13px);
+  }
+}
+.step-no{
+  font-family:var(--f-mono); font-weight:500; font-size:14px;
+  color:var(--signal); display:inline-flex; align-items:center; justify-content:center;
+  width:46px; height:46px; border:1px solid var(--line-2); border-radius:12px;
+  background:var(--panel); margin-bottom:18px;
+}
+.step h3{ font-size:21px; margin-bottom:8px; }
+.step p{ color:var(--dim); font-size:16px; margin:0; }
+
+/* ============================================================
+   7. FEATURES
+   ============================================================ */
+.features{
+  display:grid; gap:16px; margin-top:52px;
+}
+@media (min-width:640px){ .features{ grid-template-columns:1fr 1fr; } }
+@media (min-width:980px){ .features{ grid-template-columns:repeat(3,1fr); } }
+.card{
+  background:var(--panel); border:1px solid var(--line);
+  border-radius:var(--r-card); padding:26px 24px;
+  transition:border-color var(--speed) ease, transform var(--speed) ease;
+}
+.card:hover{ border-color:var(--line-2); transform:translateY(-2px); }
+.card-ic{
+  width:42px; height:42px; border-radius:11px; margin-bottom:18px;
+  display:grid; place-items:center;
+  background:rgba(87,199,242,.10); border:1px solid rgba(87,199,242,.25);
+  color:var(--signal);
+}
+.card h3{ font-size:18px; margin-bottom:8px; }
+.card p{ color:var(--dim); font-size:15.5px; margin:0; }
+
+/* ============================================================
+   8. HONEST LIMITS
+   ============================================================ */
+.limits{
+  margin-top:44px; border:1px solid var(--line); border-radius:var(--r-card);
+  background:var(--panel); overflow:hidden;
+}
+.limit{
+  display:grid; gap:6px 22px; padding:22px 26px;
+}
+.limit + .limit{ border-top:1px solid var(--line); }
+@media (min-width:720px){
+  .limit{ grid-template-columns:220px 1fr; align-items:baseline; }
+}
+.limit b{ font-family:var(--f-display); font-weight:600; font-size:17px; }
+.limit p{ margin:0; color:var(--dim); font-size:15.5px; }
+
+/* ============================================================
+   9. SETUP
+   ============================================================ */
+.setup-grid{ display:grid; gap:44px; margin-top:52px; }
+@media (min-width:920px){ .setup-grid{ grid-template-columns:1.15fr .85fr; align-items:start; } }
+.setup-steps{ display:grid; gap:26px; }
+.sstep{ display:grid; grid-template-columns:46px 1fr; gap:16px; }
+.sstep .step-no{ margin:0; }
+.sstep h3{ font-size:17px; margin:10px 0 10px; }
+.sstep .note{ color:var(--faint); font-size:13.5px; margin:8px 0 0; }
+.dl-card{
+  background:var(--panel); border:1px solid var(--line);
+  border-radius:var(--r-card); padding:28px;
+  position:sticky; top:96px;
+}
+.dl-card h3{ font-size:19px; margin-bottom:6px; }
+.dl-card p{ color:var(--dim); font-size:15px; }
+.dl-file{
+  display:flex; align-items:center; gap:12px; margin:18px 0 20px;
+  font-family:var(--f-mono); font-size:13.5px; color:var(--dim);
+  border:1px dashed var(--line-2); border-radius:12px; padding:12px 14px;
+}
+.dl-file svg{ flex:none; color:var(--signal); }
+.fw-note{
+  display:flex; gap:12px; margin-top:20px; padding:14px 16px;
+  border:1px solid rgba(255,196,116,.28); border-radius:12px;
+  background:rgba(255,196,116,.06);
+  color:var(--dim); font-size:14px;
+}
+.fw-note svg{ flex:none; color:var(--glow); margin-top:2px; }
+
+/* ============================================================
+   10. FAQ
+   ============================================================ */
+.faq{ margin-top:44px; display:grid; gap:12px; max-width:780px; }
+.faq details{
+  background:var(--panel); border:1px solid var(--line);
+  border-radius:14px; overflow:hidden;
+  transition:border-color var(--speed) ease;
+}
+.faq details[open]{ border-color:var(--line-2); }
+.faq summary{
+  list-style:none; cursor:pointer; display:flex; align-items:center; gap:14px;
+  padding:18px 20px; font-weight:600; font-size:16.5px;
+  font-family:var(--f-display);
+}
+.faq summary::-webkit-details-marker{ display:none; }
+.faq summary::after{
+  content:"+"; margin-left:auto; color:var(--signal);
+  font-family:var(--f-mono); font-size:19px; line-height:1;
+  transition:transform var(--speed) ease;
+}
+.faq details[open] summary::after{ transform:rotate(45deg); }
+.faq .a{ padding:0 20px 20px; color:var(--dim); font-size:15.5px; }
+.faq .a p{ margin:0 0 .7em; } .faq .a p:last-child{ margin:0; }
+
+/* ============================================================
+   11. FOOTER
+   ============================================================ */
+.site-foot{ border-top:1px solid var(--line); padding-block:44px 52px; }
+.foot-in{
+  display:flex; flex-wrap:wrap; gap:20px 40px; align-items:center;
+  justify-content:space-between;
+}
+.foot-in p{ margin:0; color:var(--faint); font-size:14px; }
+.foot-links{ display:flex; flex-wrap:wrap; gap:4px 18px; font-size:14px; }
+.foot-links a{ color:var(--dim); }
+.foot-links a:hover{ color:var(--ink); }
+
+/* ============================================================
+   12. MOTION — reveal on scroll + reduced-motion contract
+   ============================================================ */
+[data-reveal]{ opacity:0; transform:translateY(10px);
+  transition:opacity .55s ease, transform .55s ease; }
+[data-reveal].in{ opacity:1; transform:none; }
+
+@media (prefers-reduced-motion: reduce){
+  html{ scroll-behavior:auto; }
+  *,*::before,*::after{ animation-duration:.01ms !important; animation-iteration-count:1 !important;
+    transition-duration:.01ms !important; }
+  [data-reveal]{ opacity:1; transform:none; }
+  .lane{ display:none; }                 /* packets rest */
+  .beam-line{ animation:none; opacity:.9;
+    background:linear-gradient(90deg, var(--signal), var(--glow)); } /* connected state */
+  .tv-screen{ animation:none; }
+  .tv-glow{ animation:none; opacity:1; }
+}
+</style>
+</head>
+
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<!-- ================= HEADER ================= -->
+<header class="site-head" id="top">
+  <div class="container head-in">
+    <a class="brand" href="#top" aria-label="CastScreen — home">
+      <svg width="26" height="26" viewBox="0 0 26 26" fill="none" aria-hidden="true">
+        <rect x="1.5" y="4.5" width="23" height="15" rx="3.5" stroke="#57C7F2" stroke-width="2"/>
+        <path d="M4 22.5h6" stroke="#57C7F2" stroke-width="2" stroke-linecap="round"/>
+        <path d="M4.5 15.8a5.4 5.4 0 0 1 5.4 5.4" stroke="#FFC474" stroke-width="2" stroke-linecap="round"/>
+        <circle cx="5" cy="20.7" r="1.5" fill="#FFC474"/>
+      </svg>
+      CastScreen
+    </a>
+    <nav class="nav-links" aria-label="Primary">
+      <a href="#how">How it works</a>
+      <a href="#features">Features</a>
+      <a href="#setup">Setup</a>
+      <a href="#faq">FAQ</a>
+    </nav>
+    <a class="btn btn--primary btn--sm" href="#setup">Get the app</a>
+  </div>
+</header>
+
+<main id="main">
+
+  <!-- ================= HERO ================= -->
+  <section class="hero">
+    <div class="container hero-grid">
+      <div>
+        <div class="hero-chips">
+          <span class="chip">Free &amp; open source</span>
+          <span class="chip">Windows 10 / 11</span>
+          <span class="chip">MIT license</span>
+        </div>
+        <h1>The missing <em>Cast</em> button for Windows.</h1>
+        <p class="lede">CastScreen streams any window — or your whole desktop — to the
+          Chromecast you already own. No account, no cloud, no watermark.
+          The stream never leaves your Wi&#8209;Fi.</p>
+        <div class="hero-ctas">
+          <a class="btn btn--primary" href="#setup">Get CastScreen — free</a>
+          <a class="btn btn--ghost" href="#how">See how it works</a>
+        </div>
+        <p class="hero-meta">One readable Python file · 20 KB · nothing to install on the TV</p>
+      </div>
+
+      <!-- Signature scene: a window streams packet-by-packet into a TV -->
+      <div class="scene" role="img"
+           aria-label="Diagram: a video window on a Windows PC streams across the local network into a TV, which powers on and shows the same video live.">
+        <div class="scene-node">
+          <div class="pcwin">
+            <div class="pcwin-bar"><i></i><i></i><i></i><span>vacation.mp4</span></div>
+            <div class="pcwin-body">
+              <div class="media"></div>
+              <div class="uiline"></div>
+              <div class="uiline uiline--short"></div>
+            </div>
+          </div>
+          <span class="node-tag">cast_screen.py</span>
+        </div>
+
+        <div class="beam" aria-hidden="true">
+          <div class="beam-line"></div>
+          <div class="lane"><span class="packet"></span></div>
+          <div class="lane"><span class="packet"></span></div>
+          <div class="lane"><span class="packet"></span></div>
+        </div>
+
+        <div class="scene-node">
+          <div class="tv">
+            <div class="tv-glow" aria-hidden="true"></div>
+            <div class="tv-frame"><div class="tv-screen"></div></div>
+            <div class="tv-stand"></div>
+          </div>
+          <span class="node-tag node-tag--live">LIVE · Living-room TV</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- spec strip: honest numbers up front -->
+  <div class="spec-strip" aria-label="Key specifications">
+    <div class="container">
+      <span>H.264 up to 1080p&thinsp;60</span>
+      <span>Window or full desktop</span>
+      <span>Optional system audio</span>
+      <span>Latency ≈ 3–8 s</span>
+    </div>
+  </div>
+
+  <!-- ================= HOW IT WORKS ================= -->
+  <section class="section" id="how">
+    <div class="container">
+      <p class="eyebrow">How it works</p>
+      <h2 class="h2" data-reveal>From taskbar to TV in three clicks.</h2>
+      <p class="lede" data-reveal>Under the hood, FFmpeg encodes your screen into a live
+        H.264 stream and your Chromecast pulls it straight from your PC. You just pick and press.</p>
+
+      <div class="steps">
+        <div class="step" data-reveal>
+          <span class="step-no" aria-hidden="true">01</span>
+          <h3>Scan</h3>
+          <p>CastScreen finds every Chromecast on your network in seconds.
+             No pairing codes, no setup on the TV.</p>
+        </div>
+        <div class="step" data-reveal>
+          <span class="step-no" aria-hidden="true">02</span>
+          <h3>Pick</h3>
+          <p>Cast a single window or the entire desktop, then dial in
+             resolution, frame rate, and bitrate.</p>
+        </div>
+        <div class="step" data-reveal>
+          <span class="step-no" aria-hidden="true">03</span>
+          <h3>Cast</h3>
+          <p>Your TV plays the stream live over your LAN.
+             Hit Stop and it's gone — nothing lingers anywhere.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= FEATURES ================= -->
+  <section class="section section--alt" id="features">
+    <div class="container">
+      <p class="eyebrow">Features</p>
+      <h2 class="h2" data-reveal>Built like a good utility.</h2>
+      <p class="lede" data-reveal>One job, done properly — with the sharp edges filed off
+        and nothing bolted on.</p>
+
+      <div class="features">
+        <div class="card" data-reveal>
+          <div class="card-ic" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 20 20" fill="none"><rect x="2" y="3" width="16" height="14" rx="2.5" stroke="currentColor" stroke-width="1.8"/><path d="M2 7h16" stroke="currentColor" stroke-width="1.8"/><circle cx="4.8" cy="5" r=".9" fill="currentColor"/></svg>
+          </div>
+          <h3>Cast one window</h3>
+          <p>Only the window you pick leaves your PC. Notifications, email,
+             and the rest of your desktop stay private.</p>
+        </div>
+        <div class="card" data-reveal>
+          <div class="card-ic" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 20 20" fill="none"><circle cx="10" cy="10" r="7.5" stroke="currentColor" stroke-width="1.8"/><path d="M10 10l3.4-3.4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="10" cy="10" r="1.4" fill="currentColor"/></svg>
+          </div>
+          <h3>Your quality dial</h3>
+          <p>480p to 1080p, 15–60 fps, 1–20 Mbps. Match the stream to your
+             network instead of the other way around.</p>
+        </div>
+        <div class="card" data-reveal>
+          <div class="card-ic" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 20 20" fill="none"><path d="M3 9.5 10 3l7 6.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M5 8.5V17h10V8.5" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>
+          </div>
+          <h3>Local by design</h3>
+          <p>Video travels straight from your PC to the TV over your LAN.
+             Nothing touches a server — there isn't one.</p>
+        </div>
+        <div class="card" data-reveal>
+          <div class="card-ic" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 20 20" fill="none"><path d="M3 8v4h3.5L11 16V4L6.5 8H3Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M14 7.5a4 4 0 0 1 0 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+          </div>
+          <h3>System audio, optional</h3>
+          <p>Add the free virtual-audio-capturer driver and your TV gets sound
+             too. Skip it and cast silently.</p>
+        </div>
+        <div class="card" data-reveal>
+          <div class="card-ic" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 20 20" fill="none"><path d="M11.5 2.5h-6A1.5 1.5 0 0 0 4 4v12a1.5 1.5 0 0 0 1.5 1.5h9A1.5 1.5 0 0 0 16 16V7l-4.5-4.5Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M11.5 2.5V7H16" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>
+          </div>
+          <h3>Zero ceremony</h3>
+          <p>One Python file plus FFmpeg. No installer, no background service,
+             no auto-updater phoning home.</p>
+        </div>
+        <div class="card" data-reveal>
+          <div class="card-ic" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 20 20" fill="none"><path d="m7 6-4 4 4 4M13 6l4 4-4 4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </div>
+          <h3>Readable source</h3>
+          <p>About 540 lines of commented Python, MIT licensed.
+             Audit it over coffee, fork it by lunch.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= HONEST LIMITS ================= -->
+  <section class="section">
+    <div class="container">
+      <p class="eyebrow">The fine print</p>
+      <h2 class="h2" data-reveal>What it won't do.</h2>
+      <p class="lede" data-reveal>Tools you can trust tell you their limits before you hit them.</p>
+
+      <div class="limits" data-reveal>
+        <div class="limit">
+          <b>Real-time gaming</b>
+          <p>Chromecast buffers live streams by a few seconds. Movies, slides, and
+             photos feel live; twitch shooters won't.</p>
+        </div>
+        <div class="limit">
+          <b>Minimized windows</b>
+          <p>Window capture needs the window visible on screen with a stable title
+             while casting.</p>
+        </div>
+        <div class="limit">
+          <b>Some GPU-heavy apps</b>
+          <p>A few hardware-accelerated apps render black frames in window mode.
+             Cast the entire desktop instead and they show up fine.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= SETUP ================= -->
+  <section class="section section--alt" id="setup">
+    <div class="container">
+      <p class="eyebrow">Setup</p>
+      <h2 class="h2" data-reveal>Casting in about two minutes.</h2>
+      <p class="lede" data-reveal>Three commands on a fresh Windows machine.
+        Requires Python 3.9 or newer.</p>
+
+      <div class="setup-grid">
+        <div class="setup-steps">
+          <div class="sstep" data-reveal>
+            <span class="step-no" aria-hidden="true">1</span>
+            <div>
+              <h3>Install FFmpeg</h3>
+              <div class="cmd">
+                <code>winget install Gyan.FFmpeg</code>
+                <button class="copy" type="button" data-copy="winget install Gyan.FFmpeg">Copy</button>
+              </div>
+              <p class="note">Reopen your terminal afterwards so PATH picks it up.</p>
+            </div>
+          </div>
+          <div class="sstep" data-reveal>
+            <span class="step-no" aria-hidden="true">2</span>
+            <div>
+              <h3>Install the one dependency</h3>
+              <div class="cmd">
+                <code>pip install pychromecast</code>
+                <button class="copy" type="button" data-copy="pip install pychromecast">Copy</button>
+              </div>
+            </div>
+          </div>
+          <div class="sstep" data-reveal>
+            <span class="step-no" aria-hidden="true">3</span>
+            <div>
+              <h3>Run it</h3>
+              <div class="cmd">
+                <code>python cast_screen.py</code>
+                <button class="copy" type="button" data-copy="python cast_screen.py">Copy</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <aside class="dl-card" data-reveal aria-label="Download">
+          <h3>Download CastScreen</h3>
+          <p>The entire app is one script. Save it anywhere and run it.</p>
+          <div class="dl-file">
+            <svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M11.5 2.5h-6A1.5 1.5 0 0 0 4 4v12a1.5 1.5 0 0 0 1.5 1.5h9A1.5 1.5 0 0 0 16 16V7l-4.5-4.5Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M11.5 2.5V7H16" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
+            cast_screen.py · 20 KB · MIT
+          </div>
+          <a class="btn btn--primary" href="cast_screen.py" download>Download cast_screen.py</a>
+          <div class="fw-note">
+            <svg width="17" height="17" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M10 2 3 5v5c0 4.4 3 7.4 7 8 4-.6 7-3.6 7-8V5l-7-3Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
+            <span>First run: allow Python through Windows Firewall on <b>private</b> networks —
+            that's just your Chromecast fetching the stream.</span>
+          </div>
+        </aside>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= FAQ ================= -->
+  <section class="section" id="faq">
+    <div class="container">
+      <p class="eyebrow">FAQ</p>
+      <h2 class="h2" data-reveal>Questions, answered straight.</h2>
+
+      <div class="faq" data-reveal>
+        <details>
+          <summary>Is it really free?</summary>
+          <div class="a"><p>Yes. MIT licensed — no tiers, no trial, no watermark, no "pro"
+            version waiting behind a paywall. It's a single Python script you can read,
+            modify, and share.</p></div>
+        </details>
+        <details>
+          <summary>Does my screen go to the cloud?</summary>
+          <div class="a"><p>No. Your PC encodes the video with FFmpeg and serves it on a
+            local port; the Chromecast pulls it directly over your Wi&#8209;Fi. Turn off
+            your internet connection mid-cast and the stream keeps playing.</p></div>
+        </details>
+        <details>
+          <summary>Why does Windows Firewall pop up?</summary>
+          <div class="a"><p>Casting is a pull: the TV connects to your PC to fetch the
+            stream. Allow Python on private networks and you're set — it's the opposite
+            of your data going out to the world.</p></div>
+        </details>
+        <details>
+          <summary>Why is there a few seconds of delay?</summary>
+          <div class="a"><p>Chromecast buffers live streams to guarantee smooth playback,
+            typically 3–8 seconds. That's invisible for movies, photos, and
+            presentations, and a dealbreaker only for gaming.</p></div>
+        </details>
+        <details>
+          <summary>Which devices does it work with?</summary>
+          <div class="a"><p>Any Chromecast, Chromecast with Google TV, or TV with
+            Chromecast built-in that plays H.264 — which is effectively all of them.
+            On the PC side: Windows 10 or 11.</p></div>
+        </details>
+        <details>
+          <summary>Can I turn it into a normal .exe?</summary>
+          <div class="a"><p>Yes — <code>pip install pyinstaller</code>, then
+            <code>pyinstaller --onefile --noconsole cast_screen.py</code>. You'll get a
+            double-clickable app with no Python required on that machine.</p></div>
+        </details>
+      </div>
+    </div>
+  </section>
+</main>
+
+<!-- ================= FOOTER ================= -->
+<footer class="site-foot">
+  <div class="container foot-in">
+    <p>CastScreen — screen casting for Windows, minus the strings.<br>
+       Built on FFmpeg and pychromecast · MIT · v1.0 · 2026</p>
+    <nav class="foot-links" aria-label="Footer">
+      <a href="#how">How it works</a>
+      <a href="#features">Features</a>
+      <a href="#setup">Setup</a>
+      <a href="#faq">FAQ</a>
+      <a href="#top">Back to top ↑</a>
+    </nav>
+  </div>
+</footer>
+
+<span class="visually-hidden" role="status" aria-live="polite" id="live-status"></span>
+
+<script>
+/* ============================================================
+   Minimal JS: header state, copy buttons, scroll reveals.
+   Everything degrades gracefully with JS disabled.
+   ============================================================ */
+(function () {
+  "use strict";
+
+  /* header border once the page scrolls */
+  var head = document.querySelector(".site-head");
+  var onScroll = function () {
+    head.classList.toggle("is-scrolled", window.scrollY > 8);
+  };
+  window.addEventListener("scroll", onScroll, { passive: true });
+  onScroll();
+
+  /* copy-to-clipboard for setup commands */
+  var live = document.getElementById("live-status");
+  document.querySelectorAll(".copy").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      var text = btn.getAttribute("data-copy");
+      var done = function () {
+        btn.textContent = "Copied ✓";
+        btn.classList.add("is-done");
+        live.textContent = "Command copied to clipboard";
+        setTimeout(function () {
+          btn.textContent = "Copy";
+          btn.classList.remove("is-done");
+          live.textContent = "";
+        }, 1800);
+      };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(done, done);
+      } else {
+        /* legacy fallback */
+        var ta = document.createElement("textarea");
+        ta.value = text;
+        ta.setAttribute("readonly", "");
+        ta.style.position = "absolute";
+        ta.style.left = "-9999px";
+        document.body.appendChild(ta);
+        ta.select();
+        try { document.execCommand("copy"); } catch (e) {}
+        document.body.removeChild(ta);
+        done();
+      }
+    });
+  });
+
+  /* reveal on scroll — skipped entirely for reduced motion */
+  var reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  var targets = document.querySelectorAll("[data-reveal]");
+  if (reduce || !("IntersectionObserver" in window)) {
+    targets.forEach(function (el) { el.classList.add("in"); });
+  } else {
+    var io = new IntersectionObserver(function (entries) {
+      entries.forEach(function (entry) {
+        if (entry.isIntersecting) {
+          entry.target.classList.add("in");
+          io.unobserve(entry.target);
+        }
+      });
+    }, { rootMargin: "0px 0px -8% 0px", threshold: 0.1 });
+    targets.forEach(function (el) { io.observe(el); });
+  }
+})();
+</script>
+</body>
+</html>
